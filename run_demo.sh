@@ -78,7 +78,7 @@ export INTERM_TIMING=0            # Intermediate layer timing
 # ============================================================
 # Common Arguments
 # ============================================================
-IMAGE_PATH=./notebook/images/dancing.jpg
+IMAGE_PATH=./videos/first_frame2.png
 DETECTOR=yolo_pose
 DETECTOR_MODEL=./checkpoints/yolo/yolo11m-pose.engine
 HAND_BOX_SOURCE=yolo_pose

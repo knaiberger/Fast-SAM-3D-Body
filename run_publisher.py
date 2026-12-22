@@ -37,6 +37,7 @@ from mocap.core.setup_estimator import build_default_estimator
 from mocap.utils.pose_protocol import prepare_publish_pose
 from mocap.utils.video_source import create_video_source
 
+from tools.vis_utils import visualize_sample_together
 
 FOV_MODEL_SIZE = "s"
 FOV_RESOLUTION_LEVEL = 0
@@ -135,6 +136,9 @@ class RealtimePublisher:
                 json.dump(intrinsics_data, f, indent=2)
 
             self.video_queue = queue.Queue(maxsize=300)
+            self.keypoints_queue = queue.Queue(maxsize=300)
+            self.meshes_queue = queue.Queue(maxsize=300)
+            self.sideviews_queue = queue.Queue(maxsize=300)
             self.smpl_queue = queue.Queue(maxsize=300)
             self.smpl_data_list = []
 
@@ -296,12 +300,17 @@ class RealtimePublisher:
             if self.first_infer_ts is None:
                 self.first_infer_ts = frame_timestamp
 
-            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            frame_rgb = frame
+            #frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
             t_infer_start = time.perf_counter()
+            #outputs = self.estimator.process_one_image(
+            #    frame_rgb,
+            #    cam_int=self.cam_intrinsics,
+            #    hand_box_source="yolo_pose",
+            #)
             outputs = self.estimator.process_one_image(
                 frame_rgb,
-                cam_int=self.cam_intrinsics,
                 hand_box_source="yolo_pose",
             )
             infer_dt = time.perf_counter() - t_infer_start
@@ -356,6 +365,28 @@ class RealtimePublisher:
                     logger.warning(
                         "SMPL recording queue full, dropping pose for recording"
                     )
+                logger.warning("concat image")
+                concat_img = visualize_sample_together(frame_rgb, outputs, self.estimator.faces)
+                h, w = frame_rgb.shape[:2]
+                try:
+                    self.keypoints_queue.put_nowait((frame_timestamp,concat_img[:, w:2*w].astype(np.uint8)))
+                except queue.Full:
+                    logger.warning(
+                        "Keypoints recording queue full, dropping keypoints for recording"
+                    )
+                try:
+                    self.meshes_queue.put_nowait((frame_timestamp,concat_img[:, 2*w:3*w].astype(np.uint8)))
+                except queue.Full:
+                    logger.warning(
+                        "Meshes recording queue full, dropping meshes for recording"
+                    )
+                try:
+                    self.sideviews_queue.put_nowait((frame_timestamp,concat_img[:, 3*w:].astype(np.uint8)))
+                except queue.Full:
+                    logger.warning(
+                        "Sideviews recording queue full, dropping sideviews for recording"
+                    )
+
 
             with self._pose_clock_lock:
                 self._latest_pose_source_ts = frame_timestamp
@@ -427,13 +458,16 @@ class RealtimePublisher:
 
     def _recording_loop(self):
         video_writer = None
+        keypoints_video_writer = None
+        meshes_video_writer = None
+        sideviews_video_writer = None
         fps = self.video_source.fps
         while self.running:
             try:
                 frame_ts, frame = self.video_queue.get(timeout=0.05)
                 if video_writer is None:
                     h, w = frame.shape[:2]
-                    fourcc = cv2.VideoWriter_fourcc(*"avc1")
+                    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
                     video_writer = cv2.VideoWriter(
                         self.video_out_path, fourcc, fps, (w, h)
                     )
@@ -443,9 +477,49 @@ class RealtimePublisher:
                 pass
 
             try:
+                frame_ts, keypoints_img = self.keypoints_queue.get(timeout=0.05)
+                if keypoints_video_writer is None:
+                    h, w = keypoints_img.shape[:2]
+                    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+                    keypoints_video_writer = cv2.VideoWriter(
+                        self.video_out_path[:-4]+"_keypoints"+self.video_out_path[-4:], fourcc, fps, (w, h)
+                    )
+                if keypoints_video_writer is not None:
+                    keypoints_video_writer.write(keypoints_img)
+            except queue.Empty:
+                pass
+
+            try:
+                frame_ts, meshes_img = self.meshes_queue.get(timeout=0.05)
+                if meshes_video_writer is None:
+                    h, w = meshes_img.shape[:2]
+                    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+                    meshes_video_writer = cv2.VideoWriter(
+                        self.video_out_path[:-4]+"_meshes"+self.video_out_path[-4:], fourcc, fps, (w, h)
+                    )
+                if meshes_video_writer is not None:
+                    meshes_video_writer.write(meshes_img)
+            except queue.Empty:
+                pass
+
+            try:
+                frame_ts, sideviews_img = self.sideviews_queue.get(timeout=0.05)
+                if sideviews_video_writer is None:
+                    h, w = sideviews_img.shape[:2]
+                    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+                    sideviews_video_writer = cv2.VideoWriter(
+                        self.video_out_path[:-4]+"_sideviews"+self.video_out_path[-4:], fourcc, fps, (w, h)
+                    )
+                if sideviews_video_writer is not None:
+                    sideviews_video_writer.write(sideviews_img)
+            except queue.Empty:
+                pass
+
+
+            try:
                 while True:
                     smpl_ts, body_quat, smpl_joints, smpl_pose = (
-                        self.smpl_queue.get_nowait()
+                        self.smpl_queue.get(timeout=0.05)
                     )
                     self.smpl_data_list.append(
                         {
@@ -469,6 +543,31 @@ class RealtimePublisher:
                 except queue.Empty:
                     break
 
+            while not self.keypoints_queue.empty():
+                try:
+                    keypoints_img = self.keypoints_queue.get_nowait()
+                    if keypoints_video_writer is not None:
+                        keypoints_video_writer.write(keypoints_img)
+                except queue.Empty:
+                    break
+
+            while not self.meshes_queue.empty():
+                try:
+                    meshes_img = self.meshes_queue.get_nowait()
+                    if meshes_video_writer is not None:
+                        meshes_video_writer.write(meshes_img)
+                except queue.Empty:
+                    break
+
+            while not self.sideviews_queue.empty():
+                try:
+                    sideviews_img = self.sideviews_queue.get_nowait()
+                    if sideviews_video_writer is not None:
+                        sideviews_video_writer.write(sideviews_img)
+                except queue.Empty:
+                    break
+
+
             while not self.smpl_queue.empty():
                 try:
                     smpl_ts, body_quat, smpl_joints, smpl_pose = (
@@ -488,6 +587,23 @@ class RealtimePublisher:
             if video_writer is not None:
                 video_writer.release()
                 logger.info(f"Finished writing video to {self.video_out_path}")
+
+            if keypoints_video_writer is not None:
+                keypoints_video_writer.release()
+                keypoints_path = self.video_out_path[:-4]+"_keypoints"+self.video_out_path[-4:]
+                logger.info(f"Finished writing keypoints video to {self.video_out_path}")
+
+            if meshes_video_writer is not None:
+                meshes_video_writer.release()
+                meshes_path = self.video_out_path[:-4]+"_meshes"+self.video_out_path[-4:]
+                logger.info(f"Finished writing meshes video to {self.video_out_path}")
+
+            if sideviews_video_writer is not None:
+                sideviews_video_writer.release()
+                sideviews_path = self.video_out_path[:-4]+"_sideviews"+self.video_out_path[-4:]
+                logger.info(f"Finished writing sideviews video to {self.video_out_path}")
+
+
 
             if self.smpl_data_list:
                 timestamps = np.array([d["timestamp"] for d in self.smpl_data_list])

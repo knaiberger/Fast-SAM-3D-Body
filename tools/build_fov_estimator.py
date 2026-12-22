@@ -4,9 +4,9 @@ import os
 import torch
 
 # FOV_MODEL: MoGe2 model size (s=35M, b=104M, l=331M)
-#   - s: Ruicheng/moge-2-vits-normal (fastest)
-#   - b: Ruicheng/moge-2-vitb-normal
-#   - l: Ruicheng/moge-2-vitl-normal (default, most accurate)
+#   - s: microsoft/moge-2-vits-normal (fastest)
+#   - b: microsoft/moge-2-vitb-normal
+#   - l: microsoft/moge-2-vitl-normal (default, most accurate)
 # FOV_LEVEL: MoGe2 resolution_level (0-9), controls number of ViT tokens
 #   - level=0 -> 1200 tokens, level=9 -> 3600 tokens
 # FOV_SIZE: Optional, pre-resize input image size (reduces data transfer, 0=no resize)
@@ -19,9 +19,9 @@ FOV_FAST = os.environ.get("FOV_FAST", "0") == "1"  # 1 = fast mode
 FOV_TRT = os.environ.get("FOV_TRT", "0") == "1"  # 1 = use TensorRT encoder
 
 MOGE_MODELS = {
-    "s": "Ruicheng/moge-2-vits-normal",  # 35M params
-    "b": "Ruicheng/moge-2-vitb-normal",  # 104M params
-    "l": "Ruicheng/moge-2-vitl-normal",  # 331M params (default)
+    "s": "microsoft/moge-2-vits-normal",  # 35M params
+    "b": "microsoft/moge-2-vitb-normal",  # 104M params
+    "l": "microsoft/moge-2-vitl-normal",  # 331M params (default)
 }
 
 # TensorRT encoder config (for model 's' with level=0)
@@ -130,7 +130,7 @@ def load_moge(device, path="", half=True, use_trt=False):
     import os
 
     if path == "":
-        path = "Ruicheng/moge-2-vits-normal"
+        path = "microsoft/moge-2-vits-normal"
     moge_model = MoGeModel.from_pretrained(path).to(device)
 
     # Convert to FP16 for faster inference

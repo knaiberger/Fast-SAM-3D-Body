@@ -139,7 +139,7 @@ def render_smpl_records_video(records, output_path, smpl_model_path, fps, width,
 
     writer = cv2.VideoWriter(
         str(output_path),
-        cv2.VideoWriter_fourcc(*"avc1"),
+        cv2.VideoWriter_fourcc(*"mp4v"),
         float(fps),
         (width * 2, height),
     )
